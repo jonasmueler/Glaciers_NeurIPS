@@ -1,0 +1,9 @@
+data/
+outputs/
+wandb/
+__pycache__/
+.venv/
+.ipynb_checkpoints/
+*.pt
+scripts/cluster/logs/
+.superpowers/

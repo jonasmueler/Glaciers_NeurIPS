@@ -1,0 +1,57 @@
+# Smoke test: small crop, five years, small model, one epoch. Minutes on a laptop CPU.
+seed: 0
+
+data:
+  stac_url: https://planetarycomputer.microsoft.com/api/stac/v1
+  collection: landsat-c2-l2
+  platform: landsat-8
+  bbox: [77.4879532598204, 31.992646374004327, 77.82063300835557, 32.225292222190056]
+  years: [2013, 2014, 2015, 2016, 2017]
+  max_cloud: 20
+  max_missing: 0.5
+  bands: [coastal, red, green, blue, nir08, swir16, swir22]
+  resolution: 30
+
+preprocess:
+  roi: [0, 200, 0, 200]
+  period_months: 3
+  ndsi_threshold: 0.3
+  # none: Landsat L2 scenes are already co-registered on one map grid;
+  # ecc: homography to a template scene (enhanced correlation coefficient maximisation).
+  registration: none
+  ecc_max_iter: 500
+  ecc_eps: 1.0e-4
+
+sequences:
+  patch_size: 50
+  stride: 10
+  window: 4
+
+split:
+  n_test_scenes: 8
+  val_col_start: 150
+  paper_test_frac: 0.2
+  paper_val_frac: 0.1
+
+model:
+  name: sa_lstm
+  enc_layers: 1
+  dec_layers: 1
+  hidden_size: 2500
+  dropout: 0.1
+  heads: 5
+  convlstm_hidden: [64, 64, 24, 24, 64, 24]
+
+train:
+  learning_rate: 1.0e-4
+  weight_decay: 1.0e-3
+  batch_size: 4
+  epochs: 1
+  grad_clip: 3.0
+  num_workers: 0
+  device: auto
+
+wandb:
+  project: glaciers-neurips
+  group: smoke
+  mode: disabled

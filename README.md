@@ -1,47 +1,80 @@
-# **Glacier Movement Prediction with Attention-based Recurrent Neural Networks and Satellite Data**  
-![Glacier Movement Animation](animationParvatialigned.gif)  
+# Glacier Movement Prediction with Attention-based Recurrent Neural Networks and Satellite Data
 
-This repository provides tools for extracting satellite images from Microsoft's Planetary Computer database, preprocessing them with enhanced correlation coefficient maximization, and training recurrent neural networks (RNNs) for glacier movement prediction. The methodology includes a novel approach to dividing images into sequential patches for deep learning applications, as detailed in [paper_reference].  
+![Parvati glacier, NDSI time series](assets/parvati.gif)
 
-## **Setup and Installation**  
-To run the code, it is recommended to use a virtual environment and install the required dependencies using:  
+Code for the NeurIPS 2023 workshop paper *Glacier Movement Prediction with Attention-based Recurrent Neural Networks and Satellite Data* ([paper](https://www.researchgate.net/profile/Jonas-Mueller-17/publication/376807637_Glacier_Movement_Prediction_with_Attention-based_Recurrent_Neural_Networks_and_Satellite_Data/links/658983872468df72d3d82576/Glacier-Movement-Prediction-with-Attention-based-Recurrent-Neural-Networks-and-Satellite-Data.pdf)).
+
+The pipeline downloads Landsat-8 scenes of a glacier from Microsoft's Planetary Computer, turns them into a time series of snow maps (NDSI) averaged over three-month periods, cuts the series into sequences of patches, and trains recurrent networks that predict the next four periods from the last four.
+
+## Installation
+
+Python 3.11 or newer. With [uv](https://docs.astral.sh/uv/):
+
 ```bash
-pip install -r requirements.txt
+uv sync
+source .venv/bin/activate
 ```
 
----
+or with pip: `pip install -e .`. This installs the command `glaciers`.
 
-## **1. Satellite Image Extraction**  
-The code primarily uses **Landsat-8** images but can be adapted for other satellite datasets in the Planetary Computer.  
+## Quick start
 
-### **Key Components:**  
-- **`config.py`**: The main configuration file where all hyperparameters for image extraction and alignment are specified.  
-- **`getCoordinatesFromMap.ipynb`**: A Jupyter notebook that provides an interactive map (using `ipyleaflet`) to extract bounding boxes for specific regions of interest based on latitude and longitude.  
-- **`dataAPI.py`**: Handles the extraction of satellite images, storing them as pickle files for each year in structured folders under `/datasets`.  
-- **`alignment.py`**: Aligns images and extracts relevant spectral bands. If **NDSI maps** (useful for glacier, ice, and snow analysis) should be generated, enable the `extractNDSI` flag in `config.py`.  
+A smoke run on a small crop (five years, small model, one epoch) takes a few minutes on a laptop CPU:
 
----
+```bash
+glaciers download   --config configs/smoke.yaml --data-root data/smoke
+glaciers preprocess --config configs/smoke.yaml --data-root data/smoke
+glaciers train      --config configs/smoke.yaml --data-root data/smoke --model sa_lstm
+glaciers evaluate   --config configs/smoke.yaml --data-root data/smoke --model persistence
+```
 
-## **2. Patching for Deep Learning Applications**  
-The **`createPatches.py`** script extracts tensors containing sequential patches from the same coordinates across different time steps. This methodology is explained in detail in [[paper_link](https://www.researchgate.net/profile/Jonas-Mueller-17/publication/376807637_Glacier_Movement_Prediction_with_Attention-based_Recurrent_Neural_Networks_and_Satellite_Data/links/658983872468df72d3d82576/Glacier-Movement-Prediction-with-Attention-based-Recurrent-Neural-Networks-and-Satellite-Data.pdf)].  
+## Full pipeline
 
-### **Output Structure:**  
-- **`/images/`**: Stores model inputs (4 consecutive patches).  
-- **`/targets/`**: Stores ground truth data corresponding to each set of consecutive patches.  
+All settings are in one YAML file; `configs/parvati.yaml` holds the settings for Parvati glacier (India), 2013–2021. To use another glacier, copy it and change `data.bbox` (longitude/latitude box; `notebooks/get_coordinates.ipynb` lets you draw it on a map) and `data.years`.
 
----
+| Step | Command | What it does |
+|---|---|---|
+| Download | `glaciers download --config C --data-root D` | Landsat-8 Collection 2 Level-2 scenes with at most `max_cloud` % cloud cover and `max_missing` missing pixels, all on one map grid |
+| Preprocess | `glaciers preprocess --config C --data-root D --split S` | surface reflectance, NDSI, averages per period in date order (empty periods inside the series are interpolated), patches and the sequence index of the split |
+| Train | `glaciers train --config C --data-root D --split S --model M --seed K` | trains with per-epoch validation, keeps the best checkpoint and evaluates it on the test set |
+| Evaluate | `glaciers evaluate --config C --data-root D --split S --model M [--checkpoint P]` | evaluates the persistence baseline or a saved checkpoint |
 
-## **3. Training Recurrent Neural Networks (RNNs)**  
-The **`/DeepLearning`** folder contains scripts for training different deep learning models for glacier movement prediction.  
+Options:
 
-### **Training Process:**  
-- Each model class has its own **train script**, which allows customization of hyperparameters and training settings.  
-- The training process utilizes **Weights & Biases (WandB)** for real-time tracking and visualization.  
-- To use WandB, create a free account and log in during training to monitor progress via a web browser.  
+- **Models (`--model`):** `sa_lstm` (LSTM encoder-decoder with self-attention), `lstm` (LSTM encoder-decoder), `convlstm` (ConvLSTM), `persistence` (repeats the last input scene).
+- **Splits (`--split`):**
+  - `temporal` (default): the last `n_test_scenes` periods are the test set. Training and validation sequences use only earlier periods and are separated in space, so no scene or pixel is shared between the sets.
+  - `paper`: sequences are assigned to the sets at random.
+- **Registration (`preprocess.registration`):** `none` (default; Level-2 scenes are already on one grid) or `ecc` (homography estimated with enhanced correlation coefficient maximisation against a template made from the scenes; for the temporal split only from scenes before the test periods).
 
----
+Outputs under the data root:
 
-## **Contributions & Future Work**  
-This repository aims to facilitate satellite-based glacier movement prediction using deep learning. Future improvements include integrating additional satellite sources and refining model architectures.  
+```
+raw/                                one .npz per downloaded scene
+processed/<registration>/<split>.npz          NDSI stack, period dates, sequence index
+processed/<registration>/<split>_report.json  scenes per period, interpolated and dropped periods, split sizes
+runs/<registration>/<split>/<model>/seed<k>/  best.pt and metrics.json (test MSE and MAE)
+```
 
-For questions or contributions, feel free to submit an issue or pull request! 🚀  
+Training logs losses per epoch and the test metrics to [Weights & Biases](https://wandb.ai); set `wandb.mode` to `offline` or `disabled` to run without an account.
+
+## Slurm
+
+`scripts/cluster/` has job scripts for a Slurm cluster (written for NHR@FAU `alex`; adjust partitions, paths and the proxy for other systems). `bash scripts/cluster/submit_all.sh` submits the whole chain: download, preprocessing of both splits, the persistence baseline, and three seeds of SA-LSTM-H per split.
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+## Citation
+
+```bibtex
+@inproceedings{muller2023glacier,
+  title={Glacier movement prediction with attention-based recurrent neural networks and satellite data},
+  author={M{\"u}ller, Jonas and Braun, Raphael and Lensch, Hendrik PA and Ludwig, Nicole},
+  booktitle={Proc. NeurIPS Workshop Tackling Climate Change Mach. Learn.},
+  year={2023}
+}
+```
